@@ -22,7 +22,7 @@
       "scripts/resize_trial_remote/health.py": "sha256:f33b0d55db97266f8eaa695bd392b17ddb55e7181be0240dfaf7347df632a770",
       "scripts/resize_trial_remote/host_state.py": "sha256:8e9a4f8499af4edc2f1f673ebaa9d7c9fcae2bbd6ce85d3fde31aa5b177fd5c5",
       "scripts/resize_trial_remote/session_stats.py": "sha256:7ad168572258ed37b374b25f3e95969ce98ca2099cf3090a395f93b2ec42e0e4",
-      "scripts/restore_hosted_demo.sh": "sha256:a964531d4f29c93133a636e30f9d73536a98e44a3106f0bc7eae8e3cb4ac36c5",
+      "scripts/restore_hosted_demo.sh": "sha256:36af807ee9cca889150a81c8b8de012af811b5755f4ade10fe07e4e07b91123b",
       "scripts/run_h0_validation.sh": "sha256:15269f3d9ada84f7c5aff93bde84024e35315f5ead7764dc7274c88ab51054fd",
       "scripts/session.py": "sha256:c2024af22611c5a121bb3ef7e1819112e82c65a59dde9c862e22cfd91eec688f",
       "scripts/ship_host.py": "sha256:dc071a93786f7b8dedb78840957c0a665010ee9838ea5e0f4d2f005b16189326",
@@ -119,7 +119,7 @@
       "src/options_alpha_lab/veto_reconstruction.py": "sha256:a412f97bf8f5dee80958df28f1fb65984caa13308d4fd770c625d2917ad5aec0",
       "src/options_alpha_lab/veto_replay.py": "sha256:d79b87b4bc6eb10ff211d91bc4f20529f57ca97aa979c4cc58dee84ba2fab15c",
       "src/options_alpha_lab/veto_study.py": "sha256:33ca69ee1453878f85a559e91c17c8ce237e5af8a0e268fd3c2656cb2acdb54f",
-      "src/options_alpha_lab/watchdog.py": "sha256:a84dd3b7cfab4f12a407694831f55bcc27301024a325da5723e5d17db2060501",
+      "src/options_alpha_lab/watchdog.py": "sha256:5d12c2ecfc1f54ef90baf69d688dd0e12722b2ed18e9b5d8dfdcce3d2165aa39",
       "src/options_alpha_lab/worker.py": "sha256:84853b0c68c7a47cd9bf7607b5d3ed5581ff4e9079ad6f10a29a4f47877eaf51"
     },
     "configuration": {
@@ -127,7 +127,7 @@
       ".github/workflows/ci.yml": "sha256:1bcd84a51c0ad83f44a92e68e05310d7ed49837b5e6d63a5ab70098a2cc7145a",
       "docker-compose.yml": "sha256:9b0ab104722d8c14fa8336e2cf24f68950719a389cfbf198d72c7b63aa564127",
       "pyproject.toml": "sha256:8908d6a039faa7a0e6217170090c23e13b2ce2035a854ab270b299df8884aece",
-      "uv.lock": "sha256:34d0c40aff35da84d51b7967a78a01239559560016fb2318c7a4204a532289ee"
+      "uv.lock": "sha256:d8441c123dc4ecf64ba416c1845e01740b53047190250d7f301957567ed59ef8"
     },
     "demo_data": {
       "artifacts/h0_paper_lifecycle.json": "sha256:a09aea77c418e7d53d12ba2db1b6e77274cdfd58d01654245f73c8336713bf4c",
@@ -154,8 +154,8 @@
       "src/options_alpha_lab/providers/openai_thesis.py": "sha256:92618e9d76929822285c1800b521061665b75b58495c9ed13cfca3690ce742e1"
     }
   },
-  "commit": "git:141563cb146b90b4866a8f9420c87fbcc18a59d9",
-  "freeze_digest": "sha256:acfc985aba23a6b743cfcb02b7610f41a57f97f52de0e5ce370d5d2b9a8281a1",
-  "frozen_at": "2026-11-06T14:30:14.039210+00:00",
+  "commit": "git:fff887c70e21f447649add189f0e6036df1fcc84",
+  "freeze_digest": "sha256:e6748a424484cae61f73edf5d7d3799fb9e066eaa43ead7ec82e9895cce4f6f6",
+  "frozen_at": "2026-12-16T17:51:47.516873+00:00",
   "manifest_version": "release_freeze.v1"
 }

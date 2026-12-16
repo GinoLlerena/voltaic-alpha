@@ -13,5 +13,8 @@ EnvironmentFile=/etc/options-alpha.env
 # --offsite-env adds the plan §7 checks: the last upload run succeeded, and the
 # newest daily/ object in OSS is under 30 hours old. It reads only bucket
 # settings from that file; the listing runs as the instance RAM role.
+# --heal-worker starts a worker that has been down five minutes (8 Dec 2026: an
+# unattended PostgreSQL upgrade left it stopped for eight days). To keep it
+# stopped on purpose, touch /run/options-alpha-worker-hold or disable the unit.
 ExecStart=/opt/options-alpha/.venv/bin/python -m options_alpha_lab.watchdog --record \
-  --offsite-env /etc/options-alpha-backup.env
+  --heal-worker --offsite-env /etc/options-alpha-backup.env
