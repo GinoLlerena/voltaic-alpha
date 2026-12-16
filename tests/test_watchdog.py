@@ -29,14 +29,18 @@ from options_alpha_lab.persistence.repository import build_engine, create_schema
 from options_alpha_lab.watchdog import (
     DEFAULT_BACKUP_FILE,
     DEFAULT_HEALTH_FILE,
+    HEAL_AFTER_SECONDS,
     MAX_BACKUP_AGE_SECONDS,
     MAX_TICK_AGE_SECONDS,
     WATCHDOG_INCIDENT_KIND,
+    WORKER_UNIT,
+    Check,
     OffsiteProbe,
     WatchdogResult,
     _notify,
     _record,
     evaluate,
+    heal_worker,
 )
 from options_alpha_lab.worker import DEFAULT_LEASE
 
@@ -267,6 +271,26 @@ class OwnsItsAlarmTests(WatchdogCase):
         _record(self.engine, self.run_checks())  # type: ignore[arg-type]
         self.assertEqual(self.open_incidents(WATCHDOG_INCIDENT_KIND), 0)
 
+    def test_one_outage_is_one_incident_even_as_its_detail_changes(self) -> None:
+        """8-16 Dec 2026: ages in the detail defeated the dedupe, 2,308 rows."""
+        for age in (300, 600, 900):
+            _record(self.engine, WatchdogResult(NOW, (  # type: ignore[arg-type]
+                Check("lease_present", False, f"heartbeat {age}s ago, expired {age - 90}s ago"),
+            )))
+        self.assertEqual(self.open_incidents(WATCHDOG_INCIDENT_KIND), 1)
+
+    def test_a_new_outage_after_recovery_opens_a_new_incident(self) -> None:
+        failing = WatchdogResult(NOW, (Check("health_file", False, "missing"),))
+        _record(self.engine, failing)  # type: ignore[arg-type]
+        _record(self.engine, WatchdogResult(NOW, ()))  # type: ignore[arg-type]
+        _record(self.engine, failing)  # type: ignore[arg-type]
+        self.assertEqual(self.open_incidents(WATCHDOG_INCIDENT_KIND), 1)
+        from sqlalchemy import func, select
+
+        with self.engine.connect() as c:
+            total = c.execute(select(func.count()).select_from(Incident)).scalar_one()
+        self.assertEqual(total, 2)
+
     def test_recovery_does_not_resolve_anybody_else_s_incident(self) -> None:
         from sqlalchemy import insert
 
@@ -478,3 +502,90 @@ class ScheduledStopTests(WatchdogCase):
                           now=NOW, uptime=timedelta(minutes=1))
         self.assertIn("database", self.failed(broken))
 
+
+
+class HealWorkerTests(unittest.TestCase):
+    """The watchdog starts a worker that stayed down (8 Dec 2026, eight days)."""
+
+    NOW_MONO = 10_000.0
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.hold = str(Path(self._tmp.name) / "hold")
+        self.calls: list[list[str]] = []
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def runner(self, *, active: str = "inactive", enabled: str = "enabled",
+               down_for: float = HEAL_AFTER_SECONDS + 1, start_code: int = 0,
+               show_code: int = 0):  # type: ignore[no-untyped-def]
+        changed = int((self.NOW_MONO - down_for) * 1_000_000)
+
+        def run(argv: list[str]) -> tuple[int, str]:
+            self.calls.append(argv)
+            if argv[1] == "show":
+                return show_code, (
+                    f"ActiveState={active}\nUnitFileState={enabled}\n"
+                    f"StateChangeTimestampMonotonic={changed}\n"
+                )
+            return start_code, "" if start_code == 0 else "Job failed"
+        return run
+
+    def heal(self, **kw: object) -> Check | None:
+        return heal_worker(self.runner(**kw), monotonic_now=self.NOW_MONO,  # type: ignore[arg-type]
+                           hold_file=self.hold)
+
+    def started(self) -> bool:
+        return ["systemctl", "start", "--no-block", WORKER_UNIT] in self.calls
+
+    def test_a_worker_down_too_long_is_started(self) -> None:
+        check = self.heal()
+        self.assertIsNotNone(check)
+        assert check is not None
+        self.assertTrue(check.ok, check.detail)
+        self.assertTrue(self.started())
+
+    def test_a_failed_worker_is_started_too(self) -> None:
+        self.heal(active="failed")
+        self.assertTrue(self.started())
+
+    def test_a_short_stop_is_left_to_the_operator(self) -> None:
+        """ship_host and disarm stop and start within seconds; never race them."""
+        self.assertIsNone(self.heal(down_for=HEAL_AFTER_SECONDS - 1))
+        self.assertFalse(self.started())
+
+    def test_a_running_or_restarting_worker_is_left_alone(self) -> None:
+        for state in ("active", "activating", "deactivating", "reloading"):
+            self.assertIsNone(self.heal(active=state))
+        self.assertFalse(self.started())
+
+    def test_a_disabled_worker_is_a_decision_not_a_fault(self) -> None:
+        self.assertIsNone(self.heal(enabled="disabled"))
+        self.assertFalse(self.started())
+
+    def test_the_hold_file_keeps_it_stopped(self) -> None:
+        Path(self.hold).touch()
+        self.assertIsNone(self.heal())
+        self.assertEqual(self.calls, [])
+
+    def test_a_failed_start_is_reported_not_raised(self) -> None:
+        check = self.heal(start_code=1)
+        assert check is not None
+        self.assertFalse(check.ok)
+        self.assertIn("start failed", check.detail)
+
+    def test_an_unreadable_unit_is_reported_and_nothing_is_started(self) -> None:
+        check = self.heal(show_code=1)
+        assert check is not None
+        self.assertFalse(check.ok)
+        self.assertFalse(self.started())
+
+
+class WatchdogUnitTests(unittest.TestCase):
+    def test_the_deployed_watchdog_heals_and_records(self) -> None:
+        unit = (Path(__file__).parents[1] / "deploy/systemd/options-alpha-watchdog.service")
+        text = unit.read_text(encoding="utf-8")
+        self.assertIn("--heal-worker", text)
+        self.assertIn("--record", text)
+        self.assertNotIn("User=", text)  # starting a unit needs root

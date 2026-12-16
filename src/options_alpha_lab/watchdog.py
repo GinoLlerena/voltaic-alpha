@@ -366,6 +366,64 @@ def _boot_grace(check: Check, uptime: timedelta) -> Check:
     return Check(check.name, True, f"{check.detail} (excused: up {minutes} min, boot grace)")
 
 
+WORKER_UNIT = "options-alpha-worker.service"
+#: How long the worker may be down before the watchdog starts it. Longer than
+#: any deliberate stop-then-start (`ship_host.py`, `disarm_worker.sh`), which
+#: takes seconds, so the watchdog never races an operator.
+HEAL_AFTER_SECONDS = 300
+#: Present while the worker is kept stopped on purpose. Under /run, so a
+#: forgotten hold ends at the next boot instead of silently disabling trading.
+DEFAULT_HOLD_FILE = "/run/options-alpha-worker-hold"
+
+#: Runs a fixed argv and returns (exit code, output); `subprocess_runner` on the host.
+Runner = Callable[[list[str]], tuple[int, str]]
+
+
+def heal_worker(
+    run: Runner, *, monotonic_now: float, hold_file: str = DEFAULT_HOLD_FILE,
+) -> Check | None:
+    """Start the worker if it has been down too long. None when there is nothing to do.
+
+    On 8 December 2026 an unattended PostgreSQL upgrade restarted the database
+    four times in forty seconds. The worker follows the database (`Requires=`),
+    one start was killed holding the lease, the next refused to start, and a
+    later stop cancelled its retry. With the database back nothing started it,
+    and it stayed down for eight days while this module reported it every five
+    minutes. Reporting a dead worker is not enough; starting it is the same
+    thing the next boot would do.
+
+    It acts only when the unit is enabled (a disabled worker is a decision),
+    inactive or failed rather than mid-transition, down for HEAL_AFTER_SECONDS,
+    and not held by `hold_file`. The worker's own startup reconcile and lease
+    are what make a start safe at any hour; this adds nothing to them.
+    """
+    if Path(hold_file).exists():
+        return None
+    code, out = run([
+        "systemctl", "show", WORKER_UNIT,
+        "-p", "ActiveState", "-p", "UnitFileState", "-p", "StateChangeTimestampMonotonic",
+    ])
+    if code != 0:
+        return Check("worker_heal", False, f"cannot read the worker unit: {out.strip()}")
+    state = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    if state.get("UnitFileState") != "enabled":
+        return None
+    if state.get("ActiveState") not in ("inactive", "failed"):
+        return None
+    try:
+        down = monotonic_now - int(state.get("StateChangeTimestampMonotonic", "")) / 1_000_000
+    except ValueError:
+        return Check("worker_heal", False, "cannot tell how long the worker has been down")
+    if down < HEAL_AFTER_SECONDS:
+        return None
+    code, out = run(["systemctl", "start", "--no-block", WORKER_UNIT])
+    if code != 0:
+        return Check("worker_heal", False, f"worker down {down:.0f}s; start failed: {out.strip()}")
+    return Check(
+        "worker_heal", True, f"worker was {state['ActiveState']} for {down:.0f}s; started it",
+    )
+
+
 def _notify(url: str, result: WatchdogResult) -> Check:
     """Post the failure to an operator-configured endpoint, if there is one.
 
@@ -417,6 +475,12 @@ def main(argv: list[str] | None = None) -> int:
         help="also check the off-host copy, using the OSS settings in this env file",
     )
     parser.add_argument("--offsite-status-file", default=DEFAULT_OFFSITE_STATUS_FILE)
+    parser.add_argument(
+        "--heal-worker", action="store_true",
+        help=f"start the worker if it has been down {HEAL_AFTER_SECONDS}s "
+        "(skipped while the hold file exists)",
+    )
+    parser.add_argument("--hold-file", default=DEFAULT_HOLD_FILE)
     args = parser.parse_args(argv)
 
     engine = None
@@ -437,6 +501,15 @@ def main(argv: list[str] | None = None) -> int:
         engine, health_file=args.health_file, backup_file=args.backup_file, offsite=offsite,
         calendar=committed_calendar(), uptime=system_uptime(),
     )
+
+    if args.heal_worker:
+        import time
+
+        healed = heal_worker(
+            subprocess_runner, monotonic_now=time.monotonic(), hold_file=args.hold_file,
+        )
+        if healed is not None:
+            result = WatchdogResult(result.at, (*result.checks, healed))
 
     webhook = os.environ.get("WATCHDOG_WEBHOOK_URL")
     if webhook and not result.ok:
@@ -473,6 +546,19 @@ def _record(engine: Engine, result: WatchdogResult) -> None:
     from .execution.lifecycle import LifecycleStore
 
     if not result.ok:
+        # One alarm per outage. `open_incident` deduplicates on the exact
+        # detail, and this detail carries ages ("heartbeat 704906s ago") that
+        # change every run: from 8 to 16 December 2026 a dead worker opened
+        # 2,308 incidents, one per run, burying everything else that was open.
+        with engine.connect() as connection:
+            already_open = connection.execute(
+                select(func.count()).select_from(Incident).where(
+                    Incident.kind == WATCHDOG_INCIDENT_KIND,
+                    Incident.resolved_at.is_(None),
+                )
+            ).scalar_one()
+        if already_open:
+            return
         LifecycleStore(engine).open_incident(
             kind=WATCHDOG_INCIDENT_KIND, detail=result.summary, severity="high",
         )

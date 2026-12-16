@@ -294,6 +294,9 @@ PY="$ROOT/.venv/bin/python"
 # down to the baseline.
 test -x "$ALEMBIC" || { echo "alembic not found at $ALEMBIC" >&2; exit 1; }
 
+# The watchdog starts a worker that has been down five minutes; a migration
+# can take longer, so hold it until the start below.
+touch /run/options-alpha-worker-hold
 systemctl stop options-alpha-worker || true
 cd "$ROOT"
 set -a; . /etc/options-alpha.env; set +a
@@ -322,6 +325,7 @@ if [ "$state" = "NO_VERSION" ]; then
 fi
 AL upgrade head
 AL current
+rm -f /run/options-alpha-worker-hold
 systemctl start options-alpha-worker
 sleep 8
 systemctl is-active options-alpha-worker'
